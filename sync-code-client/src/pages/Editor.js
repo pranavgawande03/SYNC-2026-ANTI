@@ -301,7 +301,8 @@ export default function EditorPage() {
     toggleReadOnlyMode,
   } = useReadOnlyMode();
   const currentUserId = user?._id || user?.id || '';
-  const accountRole = user?.role || authAPI.getCurrentUser()?.role || 'writer';
+  const currentUserDisplayName = user?.name || user?.email || 'Not signed in';
+  const accountRole = user?.role || 'writer';
   const accountReadOnlyMode = accountRole === 'reader';
   const effectiveReadOnlyMode = isReadOnlyMode || accountReadOnlyMode || (joinedRoom && roomRole !== 'editor');
 
@@ -345,6 +346,7 @@ export default function EditorPage() {
   const isApplyingRemoteTabsRef = useRef(false);
   const isApplyingRemoteFileSelectionRef = useRef(false);
   const explorerHighlightTimeoutRef = useRef(null);
+  const socketUserIdRef = useRef('');
   const [remoteRequestedFileId, setRemoteRequestedFileId] = useState('');
 
   useEffect(() => {
@@ -641,7 +643,7 @@ export default function EditorPage() {
   }, [getColorFromUserId, getCursorClassSuffix]);
 
   const getCurrentUserRole = useCallback(() => {
-    return user?.role || authAPI.getCurrentUser()?.role || 'writer';
+    return user?.role || 'writer';
   }, [user]);
 
   const isAdminUser = getCurrentUserRole() === 'admin';
@@ -768,23 +770,67 @@ export default function EditorPage() {
   }, [resolveCurrentFileId]);
 
   useEffect(() => {
-    const userData = localStorage.getItem('user');
-    if (userData) {
-      try {
-        setUser(JSON.parse(userData));
-      } catch (error) {
-        console.error('Error parsing user data:', error);
-        authAPI.logout();
-        navigate('/');
+    let cancelled = false;
+
+    const hydrateCurrentUser = async () => {
+      const token = localStorage.getItem('token');
+
+      if (!token) {
+        localStorage.removeItem('user');
+        if (!cancelled) {
+          setUser(null);
+          navigate('/');
+        }
+        return;
       }
-    }
+
+      try {
+        const response = await authAPI.getProfile();
+        const profile = response?.data;
+        if (!cancelled && profile) {
+          const normalizedUser = {
+            ...profile,
+            id: profile.id || profile._id,
+            _id: profile._id || profile.id,
+          };
+          setUser(normalizedUser);
+          localStorage.setItem('user', JSON.stringify(normalizedUser));
+        }
+      } catch (error) {
+        console.error('Failed to hydrate current user:', error);
+        await authAPI.logout();
+        if (!cancelled) {
+          navigate('/');
+        }
+      }
+    };
+
+    hydrateCurrentUser();
+
+    return () => {
+      cancelled = true;
+    };
   }, [navigate]);
 
   useEffect(() => {
-    if (user && !isSocketConnected()) {
+    if (!user) {
+      socketUserIdRef.current = '';
+      return;
+    }
+
+    const nextUserId = String(user?._id || user?.id || '');
+    const previousUserId = String(socketUserIdRef.current || '');
+
+    if (previousUserId && nextUserId && previousUserId !== nextUserId) {
+      disconnectSocket();
+    }
+
+    if (!isSocketConnected()) {
       initializeSocket();
     }
-  }, [roomId, user]);
+
+    socketUserIdRef.current = nextUserId;
+  }, [user]);
 
   useEffect(() => {
     if (user) {
@@ -5310,14 +5356,6 @@ export default function EditorPage() {
   const compactOnlineUsers = usersInRoom.filter((member) => member.online !== false);
   const compactVisibleUsers = compactOnlineUsers.slice(0, 4);
   const compactOverflowUsers = Math.max(0, compactOnlineUsers.length - compactVisibleUsers.length);
-  const sessionDisplayName = String(
-    user?.name
-    || user?.username
-    || authAPI.getCurrentUser?.()?.name
-    || authAPI.getCurrentUser?.()?.username
-    || authAPI.getCurrentUser?.()?.email
-    || '',
-  ).trim();
   const activeFilePendingChanges = pendingChanges
     .filter((change) => change.status === 'pending')
     .filter((change) => (
@@ -5634,75 +5672,6 @@ export default function EditorPage() {
         onClose={handleCloseMainMenu}
         statusText={isSocketConnected() ? 'Backend connected' : 'Backend disconnected'}
       />
-      <div className="editor-header">
-        <div className="header-left">
-          <div className="brand-title" aria-label="Sync Code brand">
-            <span className="brand-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" focusable="false">
-                <path d="M8.5 7.5 4 12l4.5 4.5m7-9L20 12l-4.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </span>
-            <h1>Sync Code</h1>
-          </div>
-          {sessionDisplayName && (
-            <span className="logo-user" title={`Logged in as ${sessionDisplayName}`}>
-              ({sessionDisplayName})
-            </span>
-          )}
-          {joinedRoom && (
-            <span className="room-mini-info">
-              Room: <strong>{roomId}</strong>
-            </span>
-          )}
-        </div>
-
-        <div className="header-center">
-          {!joinedRoom ? (
-            <div className="room-join-controls">
-              <input
-                type="text"
-                value={roomInput}
-                onChange={(event) => setRoomInput(event.target.value)}
-                placeholder="Enter Room ID (or leave empty)"
-                className="room-input"
-                onKeyDown={(event) => event.key === 'Enter' && handleJoinRoom()}
-                disabled={isReadOnlyMode}
-              />
-              <button onClick={() => handleJoinRoom()} className="btn-join-room" disabled={isReadOnlyMode}>Join Room</button>
-              <button onClick={handleGenerateAndJoinRoom} className="btn-generate-room" disabled={isReadOnlyMode}>Generate & Join</button>
-              {roomError && <span className="room-error">{roomError}</span>}
-            </div>
-          ) : (
-            <div className="room-info-panel room-info-panel--compact">
-              <div className="user-avatar-stack" aria-label="Active users">
-                {compactVisibleUsers.map((member) => (
-                  <span
-                    key={member.userId || member.userName}
-                    className="user-avatar-chip"
-                    title={member.userName || 'Collaborator'}
-                  >
-                    {String(member.userName || 'U').slice(0, 1).toUpperCase()}
-                  </span>
-                ))}
-                {compactOverflowUsers > 0 && (
-                  <span className="user-avatar-chip user-avatar-chip--count">+{compactOverflowUsers}</span>
-                )}
-              </div>
-              <span className="room-mini-meta" title={workspaceStatus}>Live {onlinePresenceCount}</span>
-              <span className="room-mini-meta">Typing {Object.keys(typingUsers).length}</span>
-              <span className="room-mini-meta">Editing {Object.keys(remoteUpdaters).length}</span>
-              <span className="room-mini-meta">Same file {usersEditingSameFileCount}</span>
-              {isRoomManager && (
-                <span className="room-mini-meta room-mini-meta--manager">Manager</span>
-              )}
-              <button type="button" onClick={handleCopyRoomId} className="btn-generate-room">Copy Room ID</button>
-              <button onClick={handleLeaveRoom} className="btn-leave-room">Leave Room</button>
-            </div>
-          )}
-        </div>
-
-        <div className="header-right" />
-      </div>
       </>
       )}
 
@@ -5796,7 +5765,12 @@ export default function EditorPage() {
               }}
               title="Files"
             >
-              📄
+              <span className="activity-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M8 3h6l5 5v13H8V3z" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
+                  <path d="M14 3v5h5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
+                </svg>
+              </span>
             </button>
             <button
               type="button"
@@ -5810,7 +5784,12 @@ export default function EditorPage() {
               }}
               title="Search"
             >
-              🔍
+              <span className="activity-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <circle cx="10.5" cy="10.5" r="5.5" stroke="currentColor" strokeWidth="1.8"/>
+                  <path d="M15 15l4.5 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/>
+                </svg>
+              </span>
             </button>
             <button
               type="button"
@@ -5823,7 +5802,14 @@ export default function EditorPage() {
               }}
               title="Git / Requests"
             >
-              🌿
+              <span className="activity-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <circle cx="6" cy="6" r="2.2" stroke="currentColor" strokeWidth="1.6"/>
+                  <circle cx="18" cy="5" r="2.2" stroke="currentColor" strokeWidth="1.6"/>
+                  <circle cx="18" cy="18" r="2.2" stroke="currentColor" strokeWidth="1.6"/>
+                  <path d="M8.2 6h4.8c2.4 0 4.2 1.8 4.2 4.2V15.8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/>
+                </svg>
+              </span>
             </button>
             <button
               type="button"
@@ -5837,7 +5823,12 @@ export default function EditorPage() {
               }}
               title="Debug / Run"
             >
-              🐞
+              <span className="activity-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M12 7c2.8 0 5 2.2 5 5v4.2a5 5 0 0 1-10 0V12c0-2.8 2.2-5 5-5z" stroke="currentColor" strokeWidth="1.6"/>
+                  <path d="M9.6 7.2L8.2 5.8M14.4 7.2l1.4-1.4M7 12H5m14 0h-2M7.2 16.2 5.8 17.6m11-1.4 1.4 1.4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/>
+                </svg>
+              </span>
             </button>
             <button
               type="button"
@@ -5854,7 +5845,11 @@ export default function EditorPage() {
               }}
               title="Chat"
             >
-              💬
+              <span className="activity-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M5 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H10l-5 3v-3H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round"/>
+                </svg>
+              </span>
             </button>
           </div>
 
@@ -5865,7 +5860,12 @@ export default function EditorPage() {
               onClick={() => setHelpModalOpen(true)}
               title="Settings / Profile"
             >
-              ⚙️
+              <span className="activity-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M12 9.2a2.8 2.8 0 1 1 0 5.6 2.8 2.8 0 0 1 0-5.6z" stroke="currentColor" strokeWidth="1.7"/>
+                  <path d="M19.2 13.2v-2.4l-2-.7a5.3 5.3 0 0 0-.4-1l1-1.9-1.7-1.7-1.9 1a5.3 5.3 0 0 0-1-.4l-.7-2h-2.4l-.7 2a5.3 5.3 0 0 0-1 .4l-1.9-1-1.7 1.7 1 1.9a5.3 5.3 0 0 0-.4 1l-2 .7v2.4l2 .7a5.3 5.3 0 0 0 .4 1l-1 1.9 1.7 1.7 1.9-1a5.3 5.3 0 0 0 1 .4l.7 2h2.4l.7-2a5.3 5.3 0 0 0 1-.4l1.9 1 1.7-1.7-1-1.9a5.3 5.3 0 0 0 .4-1l2-.7z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"/>
+                </svg>
+              </span>
             </button>
           </div>
         </aside>
@@ -5873,6 +5873,13 @@ export default function EditorPage() {
 
         {!isZenMode && showSideBar && sidebarVisible && leftWorkspaceTab !== 'chat' && (
           <aside className="workspace-sidebar">
+            <div className="sidebar-brand" aria-label="Sync Code brand">
+              <h2 className="sidebar-brand__title">Sync Code</h2>
+              <p className="sidebar-brand__subtitle">{currentUserDisplayName}</p>
+            </div>
+
+            <div className="sidebar-file-panel">
+
             {activeSidebarPanel !== 'explorer' && (
               <div className="sidebar-section">
                 <div className="sidebar-heading-row">
@@ -5962,167 +5969,237 @@ export default function EditorPage() {
               />
             </div>
             )}
+            </div>
           </aside>
         )}
 
         <div className="editor-workspace">
-          {isDebugging && (
-            <div className="debug-toolbar" role="toolbar" aria-label="Debug controls">
-              <button type="button" className="debug-toolbar-btn" onClick={handleStartDebugging} title="Start">▶</button>
-              <button type="button" className="debug-toolbar-btn" onClick={handleStopDebugging} title="Stop">⏹</button>
-              <button type="button" className="debug-toolbar-btn" onClick={handleRestartDebugging} title="Restart">↻</button>
-              <button type="button" className="debug-toolbar-btn" onClick={handleStepOver} title="Step Over">⏭</button>
-              <button type="button" className="debug-toolbar-btn" onClick={handleStepInto} title="Step Into">⏬</button>
-              <button type="button" className="debug-toolbar-btn" onClick={handleStepOut} title="Step Out">⏏</button>
-              <button type="button" className="debug-toolbar-btn" onClick={handleContinueExecution} title="Continue">⏵</button>
-            </div>
-          )}
-
           {!isZenMode && (
-          <div className="editor-toolbar">
-            <div className="toolbar-group toolbar-group--file">
-              <span className="toolbar-label">File</span>
-              <input
-                type="text"
-                value={fileName}
-                onChange={handleFileNameChange}
-                className="file-name-input"
-                placeholder="Enter filename"
-                disabled={effectiveReadOnlyMode}
-              />
-            </div>
+            <div className="editor-header">
+              <div className="header-left">
+                <div className="editor-toolbar editor-toolbar--inline">
+                  <div className="toolbar-group toolbar-group--file">
+                    <span className="toolbar-label">File</span>
+                    <input
+                      type="text"
+                      value={fileName}
+                      onChange={handleFileNameChange}
+                      className="file-name-input"
+                      placeholder="Enter filename"
+                      disabled={effectiveReadOnlyMode}
+                    />
+                  </div>
 
-            <div className="toolbar-group toolbar-group--language">
-              <label htmlFor="language" className="toolbar-label">Language</label>
-              <select id="language" value={language} onChange={handleLanguageChange} className="language-select" disabled={effectiveReadOnlyMode}>
-                <option value="javascript">JavaScript</option>
-                <option value="python">Python</option>
-                <option value="java">Java</option>
-                <option value="cpp">C++</option>
-                <option value="csharp">C#</option>
-                <option value="html">HTML</option>
-                <option value="css">CSS</option>
-              </select>
-            </div>
+                  <div className="toolbar-group toolbar-group--primary-actions">
+                    <button
+                      type="button"
+                      onClick={handleSubmitChangeSuggestion}
+                      className="btn-save btn-save--subtle"
+                      disabled={effectiveReadOnlyMode || !joinedRoom || isRoomManager}
+                      title={isRoomManager ? 'Manager edits are applied directly' : 'Submit a conflict request to the manager'}
+                    >
+                      Suggest Change
+                    </button>
+                  </div>
 
-            <div className="toolbar-group toolbar-group--primary-actions">
-              <button type="button" onClick={handleSave} className="btn-save" disabled={saving || effectiveReadOnlyMode}>
-                {saving ? 'Saving...' : isSaved ? '✓ Saved' : 'Save Changes'}
-              </button>
-              <button type="button" onClick={handleRunCode} className="btn-run-code" disabled={runningCode || effectiveReadOnlyMode}>
-                {runningCode ? 'Running...' : 'Run Code'}
-              </button>
-              <button
-                type="button"
-                onClick={handleSubmitChangeSuggestion}
-                className="btn-save btn-save--subtle"
-                disabled={effectiveReadOnlyMode || !joinedRoom || isRoomManager}
-                title={isRoomManager ? 'Manager edits are applied directly' : 'Submit a conflict request to the manager'}
-              >
-                Suggest Change
-              </button>
-            </div>
+                  <div className="toolbar-group toolbar-group--language">
+                    <label htmlFor="language" className="toolbar-label">Language</label>
+                    <select id="language" value={language} onChange={handleLanguageChange} className="language-select" disabled={effectiveReadOnlyMode}>
+                      <option value="javascript">JavaScript</option>
+                      <option value="python">Python</option>
+                      <option value="java">Java</option>
+                      <option value="cpp">C++</option>
+                      <option value="csharp">C#</option>
+                      <option value="html">HTML</option>
+                      <option value="css">CSS</option>
+                    </select>
+                  </div>
 
-            <details className="toolbar-more" open={false}>
-              <summary>More</summary>
-              <div className="toolbar-more-menu">
-                <button type="button" onClick={() => {
-                  setLeftWorkspaceTab('files');
-                  setActiveSidebarPanel('explorer');
-                  setSidebarVisible(true);
-                  setRequestsPanelVisible(false);
-                }} className="btn-save btn-save--subtle">
-                  Open Files Panel
-                </button>
-                <button type="button" onClick={() => {
-                  setLeftWorkspaceTab('chat');
-                  setSidebarVisible(false);
-                  setRequestsPanelVisible(false);
-                  setCollabRequestedTab('chat');
-                  setCollabPanelOpenSignal((previous) => previous + 1);
-                }} className="btn-save btn-save--subtle">
-                  Open Chat Panel
-                </button>
-                <button type="button" onClick={() => {
-                  setLeftWorkspaceTab('git');
-                  setSidebarVisible(false);
-                  setRequestsPanelVisible((previous) => !previous);
-                }} className="btn-save btn-save--subtle">
-                  {requestsPanelVisible ? 'Hide Requests' : 'Show Requests'}
-                </button>
-                <button type="button" onClick={() => {
-                  setLeftWorkspaceTab('terminal');
-                  setSidebarVisible(false);
-                  setRequestsPanelVisible(false);
-                  setTerminalVisible((previous) => !previous);
-                  if (!terminalVisible) {
-                    setBottomPanelTab('terminal');
-                  }
-                }} className="btn-save btn-save--subtle">
-                  {terminalVisible ? 'Hide Terminal' : 'Show Terminal'}
-                </button>
-                <label htmlFor="suggestion-trigger-mode" className="toolbar-label">Suggestion mode</label>
-                <select
-                  id="suggestion-trigger-mode"
-                  value={suggestionTriggerMode}
-                  onChange={(event) => setSuggestionTriggerMode(event.target.value)}
-                  className="language-select"
-                >
-                  <option value="auto">Auto (debounced)</option>
-                  <option value="enter">Enter key</option>
-                  <option value="manual">Manual</option>
-                </select>
-                <button type="button" onClick={handleOpenVersionHistory} className="btn-save btn-save--subtle" disabled={!activeFileId}>
-                  History
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTheme((current) => (current === 'light' ? 'dark' : 'light'))}
-                  className="btn-save btn-save--subtle"
-                >
-                  {activeTheme === 'light' ? 'Dark Mode' : 'Light Mode'}
-                </button>
-                {isAdminUser && (
-                  <button
-                    type="button"
-                    onClick={handleOpenAdminPanel}
-                    className="btn-save btn-save--subtle"
-                  >
-                    Admin Panel
-                  </button>
-                )}
-                {canToggleReadOnly && (
-                  <button
-                    type="button"
-                    onClick={handleToggleReadOnlyMode}
-                    className="btn-save btn-save--subtle"
-                    disabled={isTogglingReadOnlyMode}
-                  >
-                    {isTogglingReadOnlyMode
-                      ? 'Updating...'
-                      : isReadOnlyMode
-                      ? 'Switch to Write Mode'
-                      : 'Switch to Read-Only'}
-                  </button>
-                )}
-                {isRoomManager && usersInRoom.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const target = usersInRoom.find((member) => String(member.userId) !== String(currentUserId));
-                      if (target) {
-                        handleToggleRoomMemberRole(target);
-                      }
-                    }}
-                    className="btn-save btn-save--subtle"
-                  >
-                    Toggle Collaborator Role
-                  </button>
-                )}
-                <button type="button" onClick={handleLogout} className="btn-save btn-save--subtle">Logout</button>
+                  <details className="toolbar-more" open={false}>
+                    <summary>More</summary>
+                    <div className="toolbar-more-menu">
+                      <button type="button" onClick={() => {
+                        setLeftWorkspaceTab('files');
+                        setActiveSidebarPanel('explorer');
+                        setSidebarVisible(true);
+                        setRequestsPanelVisible(false);
+                      }} className="btn-save btn-save--subtle">
+                        Open Files Panel
+                      </button>
+                      <button type="button" onClick={() => {
+                        setLeftWorkspaceTab('chat');
+                        setSidebarVisible(false);
+                        setRequestsPanelVisible(false);
+                        setCollabRequestedTab('chat');
+                        setCollabPanelOpenSignal((previous) => previous + 1);
+                      }} className="btn-save btn-save--subtle">
+                        Open Chat Panel
+                      </button>
+                      <button type="button" onClick={() => {
+                        setLeftWorkspaceTab('git');
+                        setSidebarVisible(false);
+                        setRequestsPanelVisible((previous) => !previous);
+                      }} className="btn-save btn-save--subtle">
+                        {requestsPanelVisible ? 'Hide Requests' : 'Show Requests'}
+                      </button>
+                      <button type="button" onClick={() => {
+                        setLeftWorkspaceTab('terminal');
+                        setSidebarVisible(false);
+                        setRequestsPanelVisible(false);
+                        setTerminalVisible((previous) => !previous);
+                        if (!terminalVisible) {
+                          setBottomPanelTab('terminal');
+                        }
+                      }} className="btn-save btn-save--subtle">
+                        {terminalVisible ? 'Hide Terminal' : 'Show Terminal'}
+                      </button>
+                      <label htmlFor="suggestion-trigger-mode" className="toolbar-label">Suggestion mode</label>
+                      <select
+                        id="suggestion-trigger-mode"
+                        value={suggestionTriggerMode}
+                        onChange={(event) => setSuggestionTriggerMode(event.target.value)}
+                        className="language-select"
+                      >
+                        <option value="auto">Auto (debounced)</option>
+                        <option value="enter">Enter key</option>
+                        <option value="manual">Manual</option>
+                      </select>
+                      <button type="button" onClick={handleOpenVersionHistory} className="btn-save btn-save--subtle" disabled={!activeFileId}>
+                        History
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTheme((current) => (current === 'light' ? 'dark' : 'light'))}
+                        className="btn-save btn-save--subtle"
+                      >
+                        {activeTheme === 'light' ? 'Dark Mode' : 'Light Mode'}
+                      </button>
+                      {isAdminUser && (
+                        <button
+                          type="button"
+                          onClick={handleOpenAdminPanel}
+                          className="btn-save btn-save--subtle"
+                        >
+                          Admin Panel
+                        </button>
+                      )}
+                      {canToggleReadOnly && (
+                        <button
+                          type="button"
+                          onClick={handleToggleReadOnlyMode}
+                          className="btn-save btn-save--subtle"
+                          disabled={isTogglingReadOnlyMode}
+                        >
+                          {isTogglingReadOnlyMode
+                            ? 'Updating...'
+                            : isReadOnlyMode
+                            ? 'Switch to Write Mode'
+                            : 'Switch to Read-Only'}
+                        </button>
+                      )}
+                      {isRoomManager && usersInRoom.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const target = usersInRoom.find((member) => String(member.userId) !== String(currentUserId));
+                            if (target) {
+                              handleToggleRoomMemberRole(target);
+                            }
+                          }}
+                          className="btn-save btn-save--subtle"
+                        >
+                          Toggle Collaborator Role
+                        </button>
+                      )}
+                      <button type="button" onClick={handleLogout} className="btn-save btn-save--subtle">Logout</button>
+                    </div>
+                  </details>
+                </div>
               </div>
-            </details>
-          </div>
+
+              <div className="header-center">
+                {!joinedRoom ? (
+                  <div className="room-join-controls">
+                    <input
+                      type="text"
+                      value={roomInput}
+                      onChange={(event) => setRoomInput(event.target.value)}
+                      placeholder="Enter Room ID (or leave empty)"
+                      className="room-input"
+                      onKeyDown={(event) => event.key === 'Enter' && handleJoinRoom()}
+                      disabled={isReadOnlyMode}
+                    />
+                    <button onClick={() => handleJoinRoom()} className="btn-join-room" disabled={isReadOnlyMode}>Join Room</button>
+                    <button onClick={handleGenerateAndJoinRoom} className="btn-generate-room" disabled={isReadOnlyMode}>Generate & Join</button>
+                    <button
+                      type="button"
+                      onClick={handleSave}
+                      className="btn-save"
+                      disabled={saving || effectiveReadOnlyMode}
+                      title="Save"
+                    >
+                      {saving ? 'Saving...' : isSaved ? 'Saved' : 'Save'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRunCode}
+                      className="btn-run-code"
+                      disabled={runningCode || effectiveReadOnlyMode}
+                      title="Run"
+                    >
+                      {runningCode ? 'Running...' : 'Run'}
+                    </button>
+                    {roomError && <span className="room-error">{roomError}</span>}
+                  </div>
+                ) : (
+                  <div className="room-info-panel room-info-panel--compact">
+                    <div className="user-avatar-stack" aria-label="Active users">
+                      {compactVisibleUsers.map((member) => (
+                        <span
+                          key={member.userId || member.userName}
+                          className="user-avatar-chip"
+                          title={member.userName || 'Collaborator'}
+                        >
+                          {String(member.userName || 'U').slice(0, 1).toUpperCase()}
+                        </span>
+                      ))}
+                      {compactOverflowUsers > 0 && (
+                        <span className="user-avatar-chip user-avatar-chip--count">+{compactOverflowUsers}</span>
+                      )}
+                    </div>
+                    <span className="room-mini-meta" title={workspaceStatus}>Live {onlinePresenceCount}</span>
+                    <span className="room-mini-meta">Typing {Object.keys(typingUsers).length}</span>
+                    <span className="room-mini-meta">Editing {Object.keys(remoteUpdaters).length}</span>
+                    <span className="room-mini-meta">Same file {usersEditingSameFileCount}</span>
+                    {isRoomManager && (
+                      <span className="room-mini-meta room-mini-meta--manager">Manager</span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleSave}
+                      className="btn-save"
+                      disabled={saving || effectiveReadOnlyMode}
+                      title="Save"
+                    >
+                      {saving ? 'Saving...' : isSaved ? 'Saved' : 'Save'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRunCode}
+                      className="btn-run-code"
+                      disabled={runningCode || effectiveReadOnlyMode}
+                      title="Run"
+                    >
+                      {runningCode ? 'Running...' : 'Run'}
+                    </button>
+                    <button type="button" onClick={handleCopyRoomId} className="btn-generate-room">Copy Room ID</button>
+                    <button onClick={handleLeaveRoom} className="btn-leave-room">Leave Room</button>
+                  </div>
+                )}
+              </div>
+
+              <div className="header-right" />
+            </div>
           )}
 
               {joinedRoom && !isZenMode && (
@@ -6193,6 +6270,7 @@ export default function EditorPage() {
                       )}
                       <Editor
                       height="100%"
+                      width="100%"
                       language={language}
                       value={code}
                       onChange={handleEditorChange}
@@ -6203,7 +6281,7 @@ export default function EditorPage() {
                         readOnly: effectiveReadOnlyMode,
                         minimap: {
                           enabled: showMinimap,
-                          size: 'proportional',
+                          size: 'fit',
                           showSlider: 'mouseover',
                           maxColumn: 120,
                         },
@@ -6215,7 +6293,7 @@ export default function EditorPage() {
                         automaticLayout: true,
                         lineNumbers: 'on',
                         glyphMargin: true,
-                        lineDecorationsWidth: 10,
+                        lineDecorationsWidth: 6,
                         folding: true,
                         foldingHighlight: true,
                         showFoldingControls: 'mouseover',

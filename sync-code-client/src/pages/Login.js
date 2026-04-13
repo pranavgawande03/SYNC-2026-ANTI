@@ -23,9 +23,22 @@ export default function Login() {
     setLoading(true);
 
     try {
+      // Ensure fresh login is not contaminated by any previous session.
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+      localStorage.removeItem('syncCodeLastRoomId');
+      sessionStorage.clear();
+
       const response = await authAPI.login(email, password);
       localStorage.setItem('token', response.data.token);
-      localStorage.setItem('user', JSON.stringify(response.data.user));
+      const profileResponse = await authAPI.getProfile();
+      const profile = profileResponse?.data || {};
+      const normalizedUser = {
+        ...profile,
+        id: profile.id || profile._id,
+        _id: profile._id || profile.id,
+      };
+      localStorage.setItem('user', JSON.stringify(normalizedUser));
       await new Promise((resolve) => setTimeout(resolve, 300));
       navigate('/editor');
     } catch (err) {

@@ -8,6 +8,7 @@ export default function ChatPanel({
   messages,
   shouldShowEmptyState,
   currentUserId,
+  isOwnMessage,
   renderMessage,
   scrollRef,
   attachmentDraft,
@@ -32,7 +33,12 @@ export default function ChatPanel({
         {!roomKey && <div className="room-chat-panel__empty">Join a room to start chatting.</div>}
         {roomKey && shouldShowEmptyState && <div className="room-chat-panel__empty">No messages yet. Start the conversation.</div>}
 
-        {messages.map((message) => renderMessage(message, Boolean(currentUserId && message.senderId && String(message.senderId) === String(currentUserId))))}
+        {messages.map((message) => renderMessage(
+          message,
+          typeof isOwnMessage === 'function'
+            ? isOwnMessage(message)
+            : Boolean(currentUserId && message.senderId && String(message.senderId) === String(currentUserId)),
+        ))}
       </div>
 
       {attachmentDraft && (

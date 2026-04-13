@@ -236,6 +236,24 @@ const parseAiPromptFromText = (value = '') => {
   };
 };
 
+const ChatIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <path d="M5 6h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H10l-5 3v-3H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
+  </svg>
+);
+
+const AttachmentIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <path d="M8.5 12.5 14.8 6.2a3 3 0 1 1 4.2 4.2l-7.8 7.8a4.5 4.5 0 0 1-6.4-6.4l8.1-8.1" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+const ShareCodeIcon = () => (
+  <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <path d="m9.5 7.5-4 4 4 4M14.5 7.5l4 4-4 4M13 5l-2 14" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
 export default function RoomChatPanel({
   roomId,
   activePanelTab,
@@ -289,6 +307,23 @@ export default function RoomChatPanel({
   const audioContextRef = useRef(null);
 
   const roomMessages = useMemo(() => messages, [messages]);
+
+  const isOwnMessage = useCallback((message = {}) => {
+    // Ensure we have valid comparisons by normalizing to strings and checking for empty values
+    const currentSocketId = String(getSocket()?.id || '').trim();
+    const senderSocketId = String(message?.socketId || '').trim();
+    
+    // Strong socket ID comparison - if both exist, use this as primary check
+    if (currentSocketId && senderSocketId && currentSocketId === senderSocketId) {
+      return true;
+    }
+
+    // Fallback to user ID comparison - both should be non-empty strings
+    const normalizedCurrentUserId = String(currentUserId || '').trim();
+    const normalizedSenderId = String(message?.senderId || message?.userId || '').trim();
+    
+    return Boolean(normalizedCurrentUserId && normalizedSenderId && normalizedSenderId === normalizedCurrentUserId);
+  }, [currentUserId]);
   const currentUserIsManager = useMemo(() => {
     if (isRoomManager) {
       return true;
@@ -775,7 +810,7 @@ export default function RoomChatPanel({
         return [...previous, nextMessage];
       });
 
-      const isSelf = Boolean(currentUserId && nextMessage.senderId && String(nextMessage.senderId) === String(currentUserId));
+      const isSelf = isOwnMessage(nextMessage);
       if (!isSelf) {
         if (!deliveredAckedRef.current.has(nextMessage.id)) {
           deliveredAckedRef.current.add(nextMessage.id);
@@ -1050,6 +1085,7 @@ export default function RoomChatPanel({
     roomKey,
     currentUserId,
     currentUserName,
+    isOwnMessage,
     resolvedPanelTab,
     notificationsEnabled,
     requestHistory,
@@ -1075,13 +1111,13 @@ export default function RoomChatPanel({
     }
 
     roomMessages.forEach((message) => {
-      const isSelf = Boolean(currentUserId && message.senderId && String(message.senderId) === String(currentUserId));
+      const isSelf = isOwnMessage(message);
       if (!isSelf && !seenAckedRef.current.has(message.id)) {
         seenAckedRef.current.add(message.id);
         emitChatSeen(roomKey, message.id);
       }
     });
-  }, [resolvedPanelTab, roomMessages, roomKey, currentUserId]);
+  }, [resolvedPanelTab, roomMessages, roomKey, isOwnMessage]);
 
   useEffect(() => {
     if (localVideoRef.current && localStream) {
@@ -1356,6 +1392,26 @@ export default function RoomChatPanel({
     setNotificationsEnabled(permission === 'granted');
   };
 
+  const getSenderDisplayName = useCallback((message = {}) => {
+    // Primary: use sender name from message if available
+    const messageSender = String(message?.sender || '').trim();
+    if (messageSender && messageSender !== 'Anonymous') {
+      return messageSender;
+    }
+
+    // Fallback: look up sender from roomUsers by senderId
+    const senderId = String(message?.senderId || message?.userId || '').trim();
+    if (senderId && Array.isArray(roomUsers)) {
+      const user = roomUsers.find((member) => String(member.userId || '') === senderId);
+      if (user && user.userName) {
+        return String(user.userName).trim();
+      }
+    }
+
+    // Final fallback: use 'Unknown user'
+    return 'Unknown user';
+  }, [roomUsers]);
+
   const shouldShowEmptyState = roomMessages.length === 0;
 
   const renderMessage = (message, isSelf) => {
@@ -1363,14 +1419,21 @@ export default function RoomChatPanel({
       ? [{ type: 'code', value: message.codeSnippet.code, language: message.codeSnippet.language || 'plaintext' }]
       : parseMessageTokens(message.message);
     const attachment = message.attachment;
+    
+    // Calculate message ownership directly - strict ID comparison
+    const messageSenderId = String(message?.senderId || message?.userId || '').trim();
+    const normalizedCurrentUserId = String(currentUserId || '').trim();
+    const isCurrentUser = Boolean(messageSenderId && normalizedCurrentUserId && messageSenderId === normalizedCurrentUserId);
+    
+    const displaySenderName = isCurrentUser ? 'You' : getSenderDisplayName(message);
 
     return (
-      <article key={message.id} className={`room-chat-message ${isSelf ? 'room-chat-message--self' : ''} ${message.isAssistant ? 'room-chat-message--assistant' : ''}`}>
+      <article key={message.id} className={`room-chat-message ${isCurrentUser ? 'room-chat-message--self' : ''} ${message.isAssistant ? 'room-chat-message--assistant' : ''}`}>
         <div className="room-chat-message__meta">
-          <span className="room-chat-message__author">{isSelf ? 'You' : message.sender}</span>
+          <span className="room-chat-message__author">{isCurrentUser ? 'You' : displaySenderName}</span>
           {message.isAssistant && <span className="room-chat-message__assistant-tag">Assistant</span>}
           <span className="room-chat-message__time">{formatTime(message.timestamp)}</span>
-          {isSelf && <span className="room-chat-message__status">{statusLabel(message.status)}</span>}
+          {isCurrentUser && <span className="room-chat-message__status">{statusLabel(message.status)}</span>}
           {message.editedAt && <span className="room-chat-message__edited">edited</span>}
         </div>
 
@@ -1425,21 +1488,32 @@ export default function RoomChatPanel({
         </div>
 
         <div className="room-chat-message__actions">
-          {REACTION_EMOJIS.map((emoji) => (
-            <button
-              key={`${message.id}-${emoji}`}
-              type="button"
-              className="room-chat-message__reaction-btn"
-              onClick={() => handleReactToMessage(message.id, emoji)}
-            >
-              {emoji}
-            </button>
-          ))}
-          {isSelf && !message.isDeleted && editingMessageId !== String(message.id) && (
-            <>
-              <button type="button" onClick={() => handleMessageEditStart(message)}>Edit</button>
-              <button type="button" onClick={() => handleDeleteMessage(message.id)}>Delete</button>
-            </>
+          <div className="room-chat-message__reactions-picker" aria-label="Add reaction">
+            {REACTION_EMOJIS.map((emoji) => (
+              <button
+                key={`${message.id}-${emoji}`}
+                type="button"
+                className="room-chat-message__reaction-btn"
+                onClick={() => handleReactToMessage(message.id, emoji)}
+                title={`React with ${emoji}`}
+                aria-label={`React with ${emoji}`}
+              >
+                {emoji}
+              </button>
+            ))}
+          </div>
+
+          {isCurrentUser && !message.isDeleted && editingMessageId !== String(message.id) && (
+            <div className="room-chat-message__message-tools" aria-label="Message actions">
+              <button type="button" className="room-chat-message__tool-btn" onClick={() => handleMessageEditStart(message)} title="Edit message">
+                <span aria-hidden="true">✏</span>
+                <span>Edit</span>
+              </button>
+              <button type="button" className="room-chat-message__tool-btn room-chat-message__tool-btn--danger" onClick={() => handleDeleteMessage(message.id)} title="Delete message">
+                <span aria-hidden="true">🗑</span>
+                <span>Delete</span>
+              </button>
+            </div>
           )}
         </div>
 
@@ -1459,12 +1533,12 @@ export default function RoomChatPanel({
   const composerNode = (
     <div className="room-chat-panel__composer">
       <div className="room-chat-panel__composer-actions">
-        <button type="button" className="room-chat-panel__icon-btn" onClick={() => setIsEmojiOpen((value) => !value)}>😊</button>
-        <button type="button" className="room-chat-panel__icon-btn" onClick={() => fileInputRef.current?.click()}>📎</button>
+        <button type="button" className="room-chat-panel__icon-btn" onClick={() => setIsEmojiOpen((value) => !value)} title="Emoji picker"><span className="room-chat-panel__icon-glyph"><ChatIcon /></span></button>
+        <button type="button" className="room-chat-panel__icon-btn" onClick={() => fileInputRef.current?.click()} title="Attach file"><span className="room-chat-panel__icon-glyph"><AttachmentIcon /></span></button>
         <button type="button" className={`room-chat-panel__icon-btn ${composerMode === 'code' ? 'is-active' : ''}`} onClick={toggleSnippetComposer}>
           {'</>'}
         </button>
-        <button type="button" className="room-chat-panel__icon-btn" onClick={handleShareSelection}>💻</button>
+        <button type="button" className="room-chat-panel__icon-btn" onClick={handleShareSelection} title="Share selection"><span className="room-chat-panel__icon-glyph"><ShareCodeIcon /></span></button>
         {composerMode === 'code' && (
           <select
             className="room-chat-panel__language-select"
@@ -1579,6 +1653,7 @@ export default function RoomChatPanel({
           messages={roomMessages}
           shouldShowEmptyState={shouldShowEmptyState}
           currentUserId={currentUserId}
+          isOwnMessage={isOwnMessage}
           renderMessage={renderMessage}
           scrollRef={scrollRef}
           attachmentDraft={attachmentDraft}

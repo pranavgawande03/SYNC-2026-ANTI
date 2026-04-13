@@ -12,7 +12,21 @@ let socket = null;
  * @returns {Object} Socket instance
  */
 export const initializeSocket = () => {
+  const nextToken = localStorage.getItem('token') || '';
+
   if (socket) {
+    const currentToken = String(socket.auth?.token || '');
+    socket.auth = {
+      ...(socket.auth || {}),
+      token: nextToken,
+    };
+
+    if (currentToken !== String(nextToken)) {
+      socket.disconnect();
+      socket.connect();
+      return socket;
+    }
+
     if (!socket.connected) {
       socket.connect();
     }
@@ -21,7 +35,7 @@ export const initializeSocket = () => {
 
   socket = io(SOCKET_SERVER_URL, {
     auth: {
-      token: localStorage.getItem('token'),
+      token: nextToken,
     },
     reconnection: true,
     reconnectionDelay: 1000,

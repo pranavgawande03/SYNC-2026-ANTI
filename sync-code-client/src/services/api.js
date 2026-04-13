@@ -25,8 +25,18 @@ const apiClient = axios.create({
 
 // Add token to requests if available
 apiClient.interceptors.request.use((config) => {
+  const requestUrl = String(config.url || '');
+  const isAuthRoute = requestUrl.startsWith('/auth/login')
+    || requestUrl.startsWith('/auth/register')
+    || requestUrl.startsWith('/auth/bootstrap-admin');
+
+  // Never send stale bearer tokens when attempting a fresh auth action.
+  if (isAuthRoute && config.headers?.Authorization) {
+    delete config.headers.Authorization;
+  }
+
   const token = localStorage.getItem('token');
-  if (token) {
+  if (token && !isAuthRoute) {
     config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
@@ -62,6 +72,8 @@ export const authAPI = {
   updateUserRole: (userId, role) =>
     apiClient.patch(`/auth/users/${userId}/role`, { role }),
 
+  getProfile: () => apiClient.get('/auth/profile'),
+
   logout: async () => {
     try {
       // Optional: Call backend logout endpoint to invalidate token on server
@@ -73,6 +85,7 @@ export const authAPI = {
       // Clear all authentication data from localStorage
       localStorage.removeItem('token');
       localStorage.removeItem('user');
+      localStorage.removeItem('syncCodeLastRoomId');
       
       // Remove authorization header from axios instance
       delete apiClient.defaults.headers.common['Authorization'];
@@ -95,6 +108,7 @@ export const authAPI = {
       return userStr ? JSON.parse(userStr) : null;
     } catch (err) {
       console.error('Error parsing user data:', err);
+      localStorage.removeItem('user');
       return null;
     }
   },

@@ -1574,6 +1574,7 @@ const startServer = async () => {
 
         // Emit to the whole room for stronger eventual consistency; clients still scope by fileId.
         io.to(roomId).emit('code-update', codeUpdatePayload);
+        io.to(roomId).emit('code_updated', codeUpdatePayload);
       };
 
       const handleRejectRequest = (data = {}) => {
@@ -1641,6 +1642,51 @@ const startServer = async () => {
 
         io.to(roomId).emit('request-rejected', rejectedPayload);
         io.to(roomId).emit('change_rejected', rejectedPayload);
+
+        const roomState = roomCodeStates.get(roomId);
+        const existingState = roomState ? roomState.get(normalizedFileId) : null;
+        const fallbackCode = typeof target.previousCode === 'string' ? target.previousCode : '';
+        const authoritativeCode = typeof existingState?.code === 'string'
+          ? existingState.code
+          : fallbackCode;
+
+        if (typeof authoritativeCode === 'string' && authoritativeCode.length > 0) {
+          const revertedState = rememberRoomCodeState({
+            roomId,
+            fileKey: normalizedFileId,
+            code: authoritativeCode,
+            language: existingState?.language || target.language || 'javascript',
+            userId: roomOwnerId || userId,
+            userName: userName || socket.userName,
+          });
+
+          const revertPayload = {
+            roomId,
+            fileId: normalizedFileId,
+            fileKey: normalizedFileId,
+            code: revertedState.code,
+            language: revertedState.language,
+            userId: revertedState.userId,
+            userName: revertedState.userName,
+            source: 'change_rejected_restore',
+            revision: revertedState.revision,
+            changeId: target.changeId,
+            requestId: target.requestId || target.changeId,
+            socketId: socket.id,
+            timestamp: Date.now(),
+          };
+
+          io.to(roomId).emit('code-update', revertPayload);
+          io.to(roomId).emit('code_updated', revertPayload);
+
+          console.log('[debug][change-flow][backend emit] reject -> restore authoritative code', {
+            roomId,
+            fileId: normalizedFileId,
+            requestId: target.requestId || target.changeId,
+            revision: revertedState.revision,
+            codeLength: String(revertedState.code || '').length,
+          });
+        }
 
         console.log('[debug][change-flow][backend emit] request-rejected', {
           roomId,

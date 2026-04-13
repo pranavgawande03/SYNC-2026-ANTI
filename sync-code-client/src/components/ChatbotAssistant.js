@@ -94,19 +94,19 @@ export default function ChatbotAssistant({ requestReply, onAction, isReadOnlyMod
       {isOpen && (
         <section className="chatbot-panel" aria-label="Sync chatbot assistant">
           <header className="chatbot-header">
-            <div>
-              <h3>Sync Assistant</h3>
-              <p>{isReadOnlyMode ? 'Read-only mode detected' : 'Ready to help'}</p>
+            <div className="chatbot-header__text">
+              <h3 className="chatbot-title">Sync Assistant</h3>
+              <p className="chatbot-subtitle">{isReadOnlyMode ? 'Read-only mode detected' : 'Ready to help'}</p>
             </div>
-            <button type="button" onClick={() => setIsOpen(false)} className="chatbot-close">
-              x
+            <button type="button" onClick={() => setIsOpen(false)} className="chatbot-close" aria-label="Close assistant">
+              <span aria-hidden="true">×</span>
             </button>
           </header>
 
           <div className="chatbot-messages">
             {messages.map((message) => (
               <div key={message.id} className={`chatbot-message chatbot-message--${message.role}`}>
-                <p>{message.text}</p>
+                <p className="chatbot-message__text">{message.text}</p>
                 {Array.isArray(message.suggestions) && message.suggestions.length > 0 && (
                   <div className="chatbot-suggestions">
                     {message.suggestions.map((suggestion) => (
@@ -146,13 +146,14 @@ export default function ChatbotAssistant({ requestReply, onAction, isReadOnlyMod
             }}
           >
             <input
+              className="chatbot-input"
               type="text"
               value={input}
               onChange={(event) => setInput(event.target.value)}
               placeholder="Ask about files, run, save, or terminal"
               disabled={isSending}
             />
-            <button type="submit" disabled={isSending || !input.trim()}>
+            <button className="chatbot-send" type="submit" disabled={isSending || !input.trim()}>
               {isSending ? '...' : 'Send'}
             </button>
           </form>
@@ -161,7 +162,7 @@ export default function ChatbotAssistant({ requestReply, onAction, isReadOnlyMod
 
       <button
         type="button"
-        className="chatbot-toggle"
+        className={`chatbot-toggle ${isOpen ? 'chatbot-toggle--open' : ''}`}
         onClick={() => setIsOpen((prev) => !prev)}
         aria-expanded={isOpen}
       >

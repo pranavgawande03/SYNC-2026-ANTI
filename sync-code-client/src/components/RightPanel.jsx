@@ -11,6 +11,32 @@ const TAB_KEY = 'syncCodeRightPanelTab';
 
 const clamp = (value, min, max) => Math.min(Math.max(value, min), max);
 
+const TabIcon = ({ type }) => {
+  if (type === 'voice') {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <rect x="9" y="3.5" width="6" height="11" rx="3" stroke="currentColor" strokeWidth="1.7" />
+        <path d="M6.5 10.5a5.5 5.5 0 0 0 11 0M12 16v4M9 20h6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (type === 'video') {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <rect x="3.5" y="6.5" width="12" height="11" rx="2" stroke="currentColor" strokeWidth="1.7" />
+        <path d="M15.5 10.2 20.5 7.8v8.4l-5-2.4" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+
+  return (
+    <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <path d="M5 6h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H10l-5 3v-3H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
+    </svg>
+  );
+};
+
 export default function RightPanel({
   roomId,
   currentUserId,
@@ -113,9 +139,9 @@ export default function RightPanel({
   };
 
   const tabs = [
-    { id: 'chat', label: 'Chat', icon: '💬' },
-    { id: 'voice', label: 'Voice', icon: '🎙' },
-    { id: 'video', label: 'Video', icon: '📹' },
+    { id: 'chat', label: 'Chat' },
+    { id: 'voice', label: 'Voice' },
+    { id: 'video', label: 'Video' },
   ];
 
   return (
@@ -206,7 +232,7 @@ export default function RightPanel({
                   className={`right-panel__tab ${active ? 'is-active' : ''}`}
                   onClick={() => setActiveTab(tab.id)}
                 >
-                  <span className="right-panel__tab-icon" aria-hidden="true">{tab.icon}</span>
+                  <span className="right-panel__tab-icon" aria-hidden="true"><TabIcon type={tab.id} /></span>
                   <span>{tab.label}</span>
                   {tab.id === 'chat' && chatUnreadCount > 0 && (
                     <span className="right-panel__badge">{chatUnreadCount}</span>

@@ -14,7 +14,7 @@ export default function TreeNode({
   onOpenFile,
   onRequestContext,
   onDragStart,
-  onDropNode,
+  onDropNode, 
   onFocusNode,
 }) {
   const isFolder = (node.itemType || 'file') === 'folder';

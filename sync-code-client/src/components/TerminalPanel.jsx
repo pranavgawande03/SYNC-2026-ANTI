@@ -6,6 +6,7 @@ import TerminalHeader from './panel/TerminalHeader';
 import TerminalOutput from './panel/TerminalOutput';
 import OutputPanel from './panel/OutputPanel';
 import ProblemsPanel from './panel/ProblemsPanel';
+import { parseCommandForCwd } from '../utils/cwdParser';
 import '../styles/terminalPanel.css';
 
 const panelTabs = [
@@ -140,6 +141,14 @@ export default function TerminalPanel({
     }
 
     pushTerminalHistoryAndPrompt(terminalId, command);
+      // Parse and update CWD from cd/pushd commands
+      const terminal = terminals.find(t => t.id === terminalId);
+      if (terminal) {
+        const nextCwd = parseCommandForCwd(command, terminal.cwd);
+        if (nextCwd !== terminal.cwd) {
+          setTerminalCwd(terminalId, nextCwd);
+        }
+      }
 
     if (command === 'clear' || command === 'cls') {
       clearTerminalLines(terminalId);
@@ -163,7 +172,7 @@ export default function TerminalPanel({
       appendTerminalLine(terminalId, 'stderr', error.message || 'Terminal command failed');
       setTerminalStatus(terminalId, 'idle');
     }
-  }, [appendTerminalLine, clearTerminalLines, executeSocketCommand, pushTerminalHistoryAndPrompt, setTerminalCwd, setTerminalStatus]);
+    }, [appendTerminalLine, clearTerminalLines, executeSocketCommand, pushTerminalHistoryAndPrompt, setTerminalCwd, setTerminalStatus, terminals]);
 
   const runCodeSnippet = useCallback(async ({ code, language, label }) => {
     if (!activeTerminal?.id) {
@@ -445,7 +454,7 @@ export default function TerminalPanel({
             />
 
             <div className="terminal-input-bar">
-              <span className="terminal-input-bar__cwd">{activeTerminal?.cwd || 'workspace/project'}</span>
+              <span className="terminal-input-bar__cwd">{(() => { const p = activeTerminal?.cwd || "/home/user/sync-code"; const n = String(p).replace(/\\/g, "/"); return n.startsWith("/home/user") ? (n.slice(10) ? `~${n.slice(10)}` : "~") : n; })()}</span>
               <span className="terminal-input-bar__prompt">$</span>
               <input
                 ref={inputRef}
@@ -471,3 +480,4 @@ export default function TerminalPanel({
     </div>
   );
 }
+
