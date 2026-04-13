@@ -157,8 +157,11 @@ const highlightCodeSnippet = (snippetCode = '', snippetLanguage = 'plaintext') =
   return html;
 };
 
-const normalizeMessage = (message) => ({
-  id: message?.id || message?._id || `chat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+const normalizeMessage = (message) => {
+  // Use stable unique key, prioritize _id from backend
+  const stableId = message?._id || message?.id || message?.clientMessageId || `chat-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  return {
+  id: stableId,
   clientMessageId: String(message?.clientMessageId || ''),
   roomId: String(message?.roomId || ''),
   senderId: String(message?.senderId || message?.userId || ''),
@@ -183,7 +186,8 @@ const normalizeMessage = (message) => ({
   timestamp: message?.timestamp || message?.createdAt || Date.now(),
   socketId: message?.socketId || '',
   isAssistant: Boolean(message?.isAssistant),
-});
+  };
+};
 
 const parseMessageTokens = (text = '') => {
   const content = String(text || '');
@@ -314,14 +318,16 @@ export default function RoomChatPanel({
 
     // Primary ownership check: strict senderId vs currentUserId comparison.
     if (normalizedCurrentUserId && normalizedSenderId) {
-      return normalizedSenderId === normalizedCurrentUserId;
+      if (normalizedSenderId === normalizedCurrentUserId) {
+        return true;
+      }
     }
 
     // Fallback: same active socket means this client originated the message.
     const currentSocketId = String(getSocket()?.id || '').trim();
     const senderSocketId = String(message?.socketId || '').trim();
-    if (currentSocketId && senderSocketId) {
-      return senderSocketId === currentSocketId;
+    if (currentSocketId && senderSocketId && senderSocketId === currentSocketId) {
+      return true;
     }
 
     return false;
@@ -1019,7 +1025,6 @@ export default function RoomChatPanel({
 
     socketOff('chat-history', onHistory);
     socketOff('chat-message', onMessage);
-    socketOff('receive_message', onMessage);
     socketOff('chat-message-status', onStatus);
     socketOff('chat-message-updated', onMessageUpdated);
     socketOff('chat-message-deleted', onMessageDeleted);
@@ -1040,7 +1045,6 @@ export default function RoomChatPanel({
 
     socketOn('chat-history', onHistory);
     socketOn('chat-message', onMessage);
-    socketOn('receive_message', onMessage);
     socketOn('chat-message-status', onStatus);
     socketOn('chat-message-updated', onMessageUpdated);
     socketOn('chat-message-deleted', onMessageDeleted);
@@ -1093,7 +1097,6 @@ export default function RoomChatPanel({
     return () => {
       socketOff('chat-history', onHistory);
       socketOff('chat-message', onMessage);
-      socketOff('receive_message', onMessage);
       socketOff('chat-message-status', onStatus);
       socketOff('chat-message-updated', onMessageUpdated);
       socketOff('chat-message-deleted', onMessageDeleted);
@@ -1273,7 +1276,8 @@ export default function RoomChatPanel({
         clientMessageId,
         roomId: roomKey,
         senderId: String(currentUserId || ''),
-        sender: String(currentUserName || 'You'),
+        // Always use the actual user name, never 'You' for sender field
+        sender: String(currentUserName || ''),
         message: outgoingMessage,
         messageType,
         codeSnippet,
@@ -1424,25 +1428,30 @@ export default function RoomChatPanel({
   };
 
   const getSenderDisplayName = useCallback((message = {}) => {
-    // Primary: use sender name from message if available
-    // CRITICAL: Never return "You" for other users - that's a bug indicator
+    const normalizedCurrentUserId = String(currentUserId || '').trim();
+    const normalizedSenderId = String(message?.senderId || message?.userId || '').trim();
+
+    // Strict identity check: if message sender matches current user ID, always show "You"
+    if (normalizedCurrentUserId && normalizedSenderId && normalizedSenderId === normalizedCurrentUserId) {
+      return 'You';
+    }
+
+    // Always resolve from roomUsers if sender is missing, 'Anonymous', or 'You'
     const messageSender = String(message?.sender || '').trim();
     if (messageSender && messageSender !== 'Anonymous' && messageSender !== 'You') {
       return messageSender;
     }
 
     // Fallback: look up sender from roomUsers by senderId
-    const senderId = String(message?.senderId || message?.userId || '').trim();
-    if (senderId && Array.isArray(roomUsers)) {
-      const user = roomUsers.find((member) => String(member.userId || '') === senderId);
+    if (normalizedSenderId && Array.isArray(roomUsers)) {
+      const user = roomUsers.find((member) => String(member.userId || '') === normalizedSenderId);
       if (user && user.userName) {
         return String(user.userName).trim();
       }
     }
 
-    // Final fallback: use 'Unknown user'
     return 'Unknown user';
-  }, [roomUsers]);
+  }, [roomUsers, currentUserId]);
 
   const shouldShowEmptyState = roomMessages.length === 0;
 
@@ -1451,17 +1460,23 @@ export default function RoomChatPanel({
       ? [{ type: 'code', value: message.codeSnippet.code, language: message.codeSnippet.language || 'plaintext' }]
       : parseMessageTokens(message.message);
     const attachment = message.attachment;
-    
-    // Use the isSelf parameter which is already correctly calculated by isOwnMessage
-    // This includes socket ID check and user ID comparison
+
     const isCurrentUser = Boolean(isSelf);
-    
     const displaySenderName = isCurrentUser ? 'You' : getSenderDisplayName(message);
 
+    // Temporary console debugging to verify correctness
+    console.log('[DEBUG CHAT]', {
+      currentUserId,
+      messageSenderId: message.senderId,
+      isOwnMessage: isCurrentUser,
+      renderedDisplayName: displaySenderName,
+      messageId: message.id
+    });
+
     return (
-      <article key={message.id} className={`room-chat-message ${isCurrentUser ? 'room-chat-message--self' : ''} ${message.isAssistant ? 'room-chat-message--assistant' : ''}`}>
+      <article key={message.id || message._id || `msg-${Math.random()}`} className={`room-chat-message ${isCurrentUser ? 'room-chat-message--self' : ''} ${message.isAssistant ? 'room-chat-message--assistant' : ''}`}>
         <div className="room-chat-message__meta">
-          <span className="room-chat-message__author">{isCurrentUser ? 'You' : displaySenderName}</span>
+          {/* Removed username display here, only show time, status, etc. */}
           {message.isAssistant && <span className="room-chat-message__assistant-tag">Assistant</span>}
           <span className="room-chat-message__time">{formatTime(message.timestamp)}</span>
           {isCurrentUser && <span className="room-chat-message__status">{statusLabel(message.status)}</span>}
@@ -1497,7 +1512,9 @@ export default function RoomChatPanel({
                     </pre>
                   </div>
                 ) : (
-                  <div key={`text-${message.id}-${index}`} className="room-chat-message__text">{highlightMentions(token.value)}</div>
+                  <div key={`text-${message.id}-${index}`} className="room-chat-message__text">
+                    <strong>{displaySenderName}: </strong>{highlightMentions(token.value)}
+                  </div>
                 )
               ))}
 
