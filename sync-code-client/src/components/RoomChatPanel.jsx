@@ -162,8 +162,8 @@ const normalizeMessage = (message) => ({
   clientMessageId: String(message?.clientMessageId || ''),
   roomId: String(message?.roomId || ''),
   senderId: String(message?.senderId || message?.userId || ''),
-  sender: String(message?.sender || message?.userName || 'Anonymous'),
-  message: String(message?.message || ''),
+  sender: String(message?.sender || message?.senderName || message?.userName || 'Anonymous'),
+  message: String(message?.message || message?.text || ''),
   messageType: message?.messageType === 'code' ? 'code' : 'text',
   codeSnippet: message?.codeSnippet && typeof message.codeSnippet.code === 'string'
     ? {
@@ -309,20 +309,22 @@ export default function RoomChatPanel({
   const roomMessages = useMemo(() => messages, [messages]);
 
   const isOwnMessage = useCallback((message = {}) => {
-    // Ensure we have valid comparisons by normalizing to strings and checking for empty values
-    const currentSocketId = String(getSocket()?.id || '').trim();
-    const senderSocketId = String(message?.socketId || '').trim();
-    
-    // Strong socket ID comparison - if both exist, use this as primary check
-    if (currentSocketId && senderSocketId && currentSocketId === senderSocketId) {
-      return true;
-    }
-
-    // Fallback to user ID comparison - both should be non-empty strings
     const normalizedCurrentUserId = String(currentUserId || '').trim();
     const normalizedSenderId = String(message?.senderId || message?.userId || '').trim();
-    
-    return Boolean(normalizedCurrentUserId && normalizedSenderId && normalizedSenderId === normalizedCurrentUserId);
+
+    // Primary ownership check: strict senderId vs currentUserId comparison.
+    if (normalizedCurrentUserId && normalizedSenderId) {
+      return normalizedSenderId === normalizedCurrentUserId;
+    }
+
+    // Fallback: same active socket means this client originated the message.
+    const currentSocketId = String(getSocket()?.id || '').trim();
+    const senderSocketId = String(message?.socketId || '').trim();
+    if (currentSocketId && senderSocketId) {
+      return senderSocketId === currentSocketId;
+    }
+
+    return false;
   }, [currentUserId]);
   const currentUserIsManager = useMemo(() => {
     if (isRoomManager) {
@@ -1056,6 +1058,35 @@ export default function RoomChatPanel({
     socketOn('webrtc-speaking', onWebRtcSpeaking);
     socketOn('webrtc-peer-left', onWebRtcPeerLeft);
     socketOn('connect', onConnect);
+    // Smoke test: popup for manager on conflict-request/receive-request
+    socketOn('conflict-request', (payload = {}) => {
+      window.alert(`Conflict request received from ${payload.userName || 'a user'} for file: ${payload.fileKey || payload.fileId || ''}`);
+    });
+    socketOn('receive-request', (payload = {}) => {
+      window.alert(`Request received from ${payload.userName || 'a user'} for file: ${payload.fileKey || payload.fileId || ''}`);
+    });
+
+    // Listen for request approval: update all users
+    socketOn('code-update', (payload = {}) => {
+      // You may want to check fileKey/roomId matches current context
+      // For smoke test, just log or update UI as needed
+      // Example: setCode(payload.code) or similar
+      console.log('[sync] code-update received', payload);
+      // TODO: update code editor state here
+    });
+
+    // Listen for request rejection: only non-managers update
+    socketOn('request-rejected', (payload = {}) => {
+      if (!currentUserIsManager) {
+        // Only non-managers update their screen to match manager's state
+        // Example: setCode(payload.code) or similar
+        console.log('[sync] request-rejected, updating to manager state', payload);
+        // TODO: update code editor state here
+      } else {
+        // Optionally notify manager
+        console.log('[sync] request-rejected (manager view)', payload);
+      }
+    });
 
     requestHistory();
 
@@ -1394,8 +1425,9 @@ export default function RoomChatPanel({
 
   const getSenderDisplayName = useCallback((message = {}) => {
     // Primary: use sender name from message if available
+    // CRITICAL: Never return "You" for other users - that's a bug indicator
     const messageSender = String(message?.sender || '').trim();
-    if (messageSender && messageSender !== 'Anonymous') {
+    if (messageSender && messageSender !== 'Anonymous' && messageSender !== 'You') {
       return messageSender;
     }
 
@@ -1420,10 +1452,9 @@ export default function RoomChatPanel({
       : parseMessageTokens(message.message);
     const attachment = message.attachment;
     
-    // Calculate message ownership directly - strict ID comparison
-    const messageSenderId = String(message?.senderId || message?.userId || '').trim();
-    const normalizedCurrentUserId = String(currentUserId || '').trim();
-    const isCurrentUser = Boolean(messageSenderId && normalizedCurrentUserId && messageSenderId === normalizedCurrentUserId);
+    // Use the isSelf parameter which is already correctly calculated by isOwnMessage
+    // This includes socket ID check and user ID comparison
+    const isCurrentUser = Boolean(isSelf);
     
     const displaySenderName = isCurrentUser ? 'You' : getSenderDisplayName(message);
 

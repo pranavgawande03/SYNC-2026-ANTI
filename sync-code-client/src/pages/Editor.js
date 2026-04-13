@@ -648,7 +648,7 @@ export default function EditorPage() {
 
   const isAdminUser = getCurrentUserRole() === 'admin';
   const isRoomOwner = Boolean(joinedRoom && currentUserId && roomHostId && String(roomHostId) === String(currentUserId));
-  const isRoomManager = Boolean(currentUserId && (isAdminUser || roomHostId === currentUserId));
+  const isRoomManager = Boolean(currentUserId && (isAdminUser || String(roomHostId || '') === String(currentUserId || '')));
 
   const loadAdminUsers = useCallback(async () => {
     if (!isAdminUser) {
@@ -1187,7 +1187,7 @@ export default function EditorPage() {
         // ignore storage errors
       }
       setRoomRole(data.role === 'editor' ? 'editor' : 'viewer');
-      setRoomHostId(data.hostUserId || '');
+      setRoomHostId(String(data.hostUserId || ''));
       if (Array.isArray(data.usersInRoom)) {
         applyRoomUsers(data.usersInRoom, data.hostUserId || '');
       }
@@ -2247,15 +2247,28 @@ export default function EditorPage() {
       (change) => String(change.changeId || change.requestId || '') === String(changeId) && change.status === 'pending',
     );
     const fileId = String(targetChange?.fileId || targetChange?.fileKey || resolveCurrentFileId());
+    const editor = editorRef.current;
+    const currentValue = editor && typeof editor.getValue === 'function'
+      ? editor.getValue()
+      : code;
     setPendingChanges((previous) => previous.filter((change) => String(change.changeId || change.requestId || '') !== String(changeId)));
     console.log('[debug][change-flow][frontend click] REJECT CLICKED', {
       changeId,
       roomId,
       fileId,
       pendingCount: pendingChanges.length,
+      codeLength: String(currentValue || '').length,
     });
-    emitRejectSuggestion({ roomId, fileId, requestId: changeId });
-  }, [joinedRoom, roomId, resolveCurrentFileId, pendingChanges, isRoomOwner]);
+    emitRejectSuggestion({
+      roomId,
+      fileId,
+      requestId: changeId,
+      code: currentValue,
+      language,
+      userId: user?._id || user?.id,
+      userName: user?.name || user?.email || 'Manager',
+    });
+  }, [joinedRoom, roomId, resolveCurrentFileId, pendingChanges, isRoomOwner, code, language, user]);
 
   useEffect(() => {
     if (!inlineActionChangeId) {

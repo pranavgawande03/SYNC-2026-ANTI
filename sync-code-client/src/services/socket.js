@@ -159,8 +159,8 @@ export const socketOnce = (eventName, callback) => {
 export const joinRoom = (roomId, userId, userName, fileKey, code, language) => {
   if (socket && socket.connected) {
     const fileId = String(fileKey || '__default__');
-    console.log('[socket emit] join-room', { roomId, userId, userName, fileId, language, socketId: socket.id });
-    socket.emit('join-room', { roomId, userId, userName, fileId, fileKey: fileId, code, language, socketId: socket.id });
+    console.log('[socket emit] join_room', { roomId, userId, userName, fileId, language, socketId: socket.id });
+    socket.emit('join_room', { roomId, userId, userName, fileId, fileKey: fileId, code, language, socketId: socket.id });
   } else {
     console.warn('Socket is not connected');
   }
@@ -365,13 +365,17 @@ export const emitAcceptSuggestion = ({ roomId, fileId, requestId }) => {
   }
 };
 
-export const emitRejectSuggestion = ({ roomId, fileId, requestId }) => {
+export const emitRejectSuggestion = ({ roomId, fileId, requestId, code, language, userId, userName }) => {
   if (socket && socket.connected) {
     const payload = {
       roomId: String(roomId || ''),
       fileId: String(fileId || '__default__'),
       fileKey: String(fileId || '__default__'),
       requestId: String(requestId || ''),
+      code: typeof code === 'string' ? code : undefined,
+      language: String(language || ''),
+      userId: userId || undefined,
+      userName: userName || undefined,
       socketId: socket.id,
       timestamp: Date.now(),
     };
@@ -541,6 +545,9 @@ export const emitChatMessage = (roomId, message, userId, userName, options = {})
 
   const payload = {
     roomId: String(roomId || ''),
+    senderId: String(userId || ''),
+    senderName: String(userName || 'Anonymous'),
+    text: String(message || ''),
     message: String(message || ''),
     userId: String(userId || ''),
     userName: String(userName || 'Anonymous'),

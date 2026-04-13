@@ -820,7 +820,7 @@ const startServer = async () => {
       console.log('CONNECTED:', socket.id);
 
       // Handle room join
-      socket.on('join-room', async (data) => {
+      const handleJoinRoom = async (data = {}) => {
         const { roomId, fileId, fileKey, code, language } = data;
         const userId = socket.authUser?.userId || socket.userId;
         const userName = socket.authUser?.name || socket.userName;
@@ -974,6 +974,15 @@ const startServer = async () => {
 
         console.log(`User ${userId} (${socket.id}) joined room ${roomId}. Users in room: ${usersInRoom.length}`);
         console.log('JOINED ROOM:', roomId, { socketId: socket.id, userId, userName });
+      };
+
+      socket.on('join-room', (data = {}) => handleJoinRoom(data));
+      socket.on('join_room', (data = {}) => {
+        if (typeof data === 'string') {
+          handleJoinRoom({ roomId: data });
+          return;
+        }
+        handleJoinRoom(data || {});
       });
 
       // Handle room leave
@@ -1640,24 +1649,26 @@ const startServer = async () => {
           timestamp: Date.now(),
         };
 
+        // Emit rejection events to all in room (for status update)
         io.to(roomId).emit('request-rejected', rejectedPayload);
         io.to(roomId).emit('change_rejected', rejectedPayload);
 
+        const managerProvidedCode = typeof data.code === 'string' ? data.code : '';
         const roomState = roomCodeStates.get(roomId);
         const existingState = roomState ? roomState.get(normalizedFileId) : null;
         const fallbackCode = typeof target.previousCode === 'string' ? target.previousCode : '';
-        const authoritativeCode = typeof existingState?.code === 'string'
-          ? existingState.code
-          : fallbackCode;
+        const authoritativeCode = managerProvidedCode
+          || (typeof existingState?.code === 'string' ? existingState.code : '')
+          || fallbackCode;
 
         if (typeof authoritativeCode === 'string' && authoritativeCode.length > 0) {
           const revertedState = rememberRoomCodeState({
             roomId,
             fileKey: normalizedFileId,
             code: authoritativeCode,
-            language: existingState?.language || target.language || 'javascript',
+            language: String(data.language || '') || existingState?.language || target.language || 'javascript',
             userId: roomOwnerId || userId,
-            userName: userName || socket.userName,
+            userName: String(data.userName || '') || userName || socket.userName,
           });
 
           const revertPayload = {
@@ -1676,10 +1687,20 @@ const startServer = async () => {
             timestamp: Date.now(),
           };
 
-          io.to(roomId).emit('code-update', revertPayload);
-          io.to(roomId).emit('code_updated', revertPayload);
+          // Emit code update ONLY to non-manager sockets in the room
+          const roomMembers = activeRooms.get(roomId) || [];
+          const managerUserId = getRoomHostId(roomId);
+          roomMembers.forEach((member) => {
+            if (String(member.userId) !== String(managerUserId) && member.socketId) {
+              const memberSocket = io.sockets.sockets.get(member.socketId);
+              if (memberSocket && memberSocket.rooms && memberSocket.rooms.has(roomId)) {
+                memberSocket.emit('code-update', revertPayload);
+                memberSocket.emit('code_updated', revertPayload);
+              }
+            }
+          });
 
-          console.log('[debug][change-flow][backend emit] reject -> restore authoritative code', {
+          console.log('[debug][change-flow][backend emit] reject -> restore authoritative code (non-manager only)', {
             roomId,
             fileId: normalizedFileId,
             requestId: target.requestId || target.changeId,
@@ -2068,14 +2089,14 @@ const startServer = async () => {
         const rawMessageType = String(data.messageType || '').toLowerCase() === 'code' ? 'code' : 'text';
         const rawCodeSnippet = data.codeSnippet || null;
         const rawCode = rawMessageType === 'code'
-          ? sanitizeChatCode(rawCodeSnippet?.code || data.message || '').slice(0, CHAT_CODE_LIMIT)
+          ? sanitizeChatCode(rawCodeSnippet?.code || data.message || data.text || '').slice(0, CHAT_CODE_LIMIT)
           : '';
         const rawCodeLanguage = rawMessageType === 'code'
           ? normalizeSnippetLanguage(rawCodeSnippet?.language || data.language)
           : '';
         const rawMessage = rawMessageType === 'code'
           ? rawCode
-          : sanitizeChatText(data.message || '').slice(0, CHAT_MESSAGE_LIMIT);
+          : sanitizeChatText(data.text || data.message || '').slice(0, CHAT_MESSAGE_LIMIT);
         const rawAttachment = data.attachment || null;
 
         if (!roomId || !userId || String(data.roomId || '') !== String(roomId)) {
@@ -2174,8 +2195,10 @@ const startServer = async () => {
             id: String(savedMessage._id),
             clientMessageId,
             senderId: String(userId),
+            senderName: userName,
             sender: userName,
             isAssistant: false,
+            text: savedMessage.message,
             message: savedMessage.message,
             messageType: savedMessage.messageType || 'text',
             codeSnippet: savedMessage.codeSnippet || null,
@@ -2198,8 +2221,10 @@ const startServer = async () => {
             id: clientMessageId || `chat-fallback-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
             clientMessageId,
             senderId: String(userId),
+            senderName: userName,
             sender: userName,
             isAssistant: false,
+            text: rawMessage || (attachment ? attachment.name : ''),
             message: rawMessage || (attachment ? attachment.name : ''),
             messageType: rawMessageType,
             codeSnippet: rawMessageType === 'code' ? { language: rawCodeLanguage, code: rawCode } : null,

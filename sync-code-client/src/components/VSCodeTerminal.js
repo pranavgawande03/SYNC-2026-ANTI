@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import useAuth from '../hooks/useAuth';
 import '../styles/terminal.css';
 import { getSocket, socketOff, socketOn } from '../services/socket';
 import { terminalAPI } from '../services/api';
@@ -22,6 +23,43 @@ export default function VSCodeTerminal({
     { type: 'system', text: 'Sync Code Terminal' },
     { type: 'system', text: 'Type help for commands' },
   ]);
+  const { getCurrentUser } = useAuth();
+  // Listen for code-update/code_updated events to reflect manager accept/reject actions
+  useEffect(() => {
+    const socket = getSocket();
+    if (!socket || !socket.connected) return;
+
+    // Helper to determine if this is a reject event
+    const isRejectSource = (payload) => {
+      return (
+        payload?.source === 'change_rejected_restore' ||
+        (typeof payload?.source === 'string' && payload.source.includes('reject'))
+      );
+    };
+
+    const onCodeUpdate = (payload = {}) => {
+      // Accept: always update. Reject: only update if not manager.
+      const user = getCurrentUser && getCurrentUser();
+      const isManager = user && (user.role === 'manager' || user.role === 'owner');
+      if (isRejectSource(payload)) {
+        if (isManager) return; // Manager should not update on reject
+      }
+      // For both accept and non-manager reject, show the code update
+      if (payload && typeof payload.code === 'string') {
+        setLines([
+          { type: 'system', text: 'Code updated by manager.' },
+          { type: 'stdout', text: payload.code },
+        ]);
+      }
+    };
+
+    socketOn('code-update', onCodeUpdate);
+    socketOn('code_updated', onCodeUpdate);
+    return () => {
+      socketOff('code-update', onCodeUpdate);
+      socketOff('code_updated', onCodeUpdate);
+    };
+  }, [getCurrentUser]);
 
   const appendLines = useCallback((type, text) => {
     const normalized = String(text || '').replace(/\r\n/g, '\n').split('\n');
